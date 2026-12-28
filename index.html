@@ -210,6 +210,12 @@ button:focus-visible, input:focus-visible, li:focus-visible { outline: 3px solid
 .km-mal div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
 .km-mal div b { font-variant-numeric: tabular-nums; }
 .km-mal p { margin: 8px 0 0; }
+.km-raro { display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 12px; border: 2px solid #e0a100; background: #fff6dc; color: #3d2f00; font-size: 15px; animation: subir .25s ease-out both; }
+.km-raro[hidden] { display: none; }
+.km-raro strong { color: #8a5a00; font-size: 17px; }
+.km-raro p { margin: 0; }
+.km-raro .paso { font-weight: 700; margin-bottom: 6px; display: block; }
+.km-raro .vista img { width: 110px; height: 82px; }
 .btn.bloqueado { background: #8d96a3; box-shadow: none; }
 
 /* Viajes de hoy */
@@ -460,6 +466,22 @@ button:focus-visible, input:focus-visible, li:focus-visible { outline: 3px solid
         <div id="ultimo-km"></div>
         <div class="km-dif" id="km-dif"></div>
         <div class="km-mal" id="km-mal" role="alert"></div>
+        <div class="km-raro" id="km-raro" role="alert" hidden>
+          <div><strong>¿Está bien ese kilometraje?</strong><p id="km-raro-txt"></p></div>
+          <div>
+            <label class="paso" for="km2">1. Mira el tablero y escribe el km de nuevo</label>
+            <div class="input sin-icono" id="w-km2"><input id="km2" inputmode="numeric" autocomplete="off" placeholder="Km del tablero" maxlength="9" aria-describedby="m-km2"></div>
+            <div class="msg" id="m-km2" aria-live="polite"></div>
+          </div>
+          <div>
+            <span class="paso">2. Toma una foto del tablero</span>
+            <label class="subir" id="subir-km"><input type="file" accept="image/*" capture="environment" id="foto-km" hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l2-2.5h6L17 7h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.6"/></svg>
+              <span id="subir-km-txt">Tomar foto del tablero</span></label>
+            <div id="foto-km-vista"></div>
+            <div class="msg" id="m-foto-km" aria-live="polite"></div>
+          </div>
+        </div>
         <div class="msg" id="m-km" aria-live="polite"></div>
       </div>
       <button class="btn" type="submit" id="siguiente"><span>Siguiente</span><svg class="flecha" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
@@ -682,7 +704,7 @@ function sacudir(el) { el.classList.remove("shake"); void el.offsetWidth; el.cla
 function marcar(wrap, estado) { wrap.classList.toggle("valido", estado === "ok"); wrap.classList.toggle("error", estado === "err"); }
 
 // ---------- Estado ----------
-const S = { rut: "", conductor: "", equipo: "", conf: null, destino: "", tracto: "", km: 0, tipo: "", pantallazo: "", obs: "" };
+const S = { rut: "", conductor: "", equipo: "", conf: null, destino: "", tracto: "", km: 0, tipo: "", pantallazo: "", obs: "", fotoKm: "" };
 const fmtKm = n => n.toLocaleString("es-CL");
 
 // ---------- Navegación ----------
@@ -841,7 +863,7 @@ function decir(id, texto, clip) {
 }
 const MENSAJES = {
   p0: () => ["¡Hola! ¿Cómo estás? Toca Comenzar para registrar tu viaje.", "bienvenida"],
-  p1: () => kmMal ? [AVISO_KM, "error"] : ["Ingresa tu RUT, el número de tu equipo y el kilometraje.", "datos"],
+  p1: () => kmMal ? [AVISO_KM, "error"] : kmRaro && !raroListo() ? [AVISO_RARO, "error"] : ["Ingresa tu RUT, el número de tu equipo y el kilometraje.", "datos"],
   p2: atras => atras ? ["Corrige lo que necesites y presiona Siguiente.", "corregir"] : ["Ingresa el número de documento de transporte.", "documento"],
   p3: () => ["Revisa que todo esté correcto. Si algo está mal, toca Corregir datos.", "revisa"],
   p4: () => ["¡Gracias! Maneja con cuidado y que llegues bien.", "gracias"],
@@ -857,6 +879,7 @@ function hablar(id, atras) {
   tipeo["t-" + id] = setTimeout(() => decir("b-" + id, ...MENSAJES[id](atras)), id === "p4" ? 1000 : 450);
 }
 function guiaP1() {
+  if (S.km && kmRaro && !raroListo()) return;   // el aviso del km raro ya se dijo
   if (S.rut && S.conf && S.tracto && S.km) decir("b-p1", "¡Todo listo! Presiona Siguiente.", "datos-listo");
   else if (S.rut && S.conf && S.tracto) decir("b-p1", S.conf.camion ? `Equipo ${S.equipo}. Ahora ingresa el kilometraje exacto del tablero.` : `Tracto ${S.tracto}. Ahora ingresa el kilometraje exacto del tablero.`, "tracto-ok");
   else if (S.rut && S.conf) decir("b-p1", `Equipo ${S.equipo}: ${S.conf.cap} M3. Ahora escribe el número de tu tracto.`, "equipo-ok");
@@ -933,7 +956,7 @@ function prepararEquipo() {
   trIn.value = ""; kmIn.value = ""; S.km = 0;
   S.tracto = propio ? S.equipo : "";
   marcar($("w-tracto"), ""); marcar($("w-km"), "");
-  verKmMal(null);
+  verKmMal(null); limpiarRaro(); kmRaro = ""; $("km-raro").hidden = true;
   $("m-tracto").textContent = ""; $("m-km").textContent = ""; $("km-dif").textContent = ""; $("tracto-ficha").innerHTML = "";
   $("campo-tracto").hidden = !S.conf || propio;
   $("campo-km").hidden = !propio;
@@ -950,12 +973,13 @@ $("f1").addEventListener("submit", e => {
     esperandoSiguiente = true; $("siguiente").classList.add("cargando"); return;
   }
   const okR = revisarRut(true), okE = revisarEquipo(true);
-  const okT = okE && revisarTracto(true), okK = okT && revisarKm(true);
+  const okT = okE && revisarTracto(true), okK = okT && revisarKm(true), okRaro = okK && revisarRaro(true);
   if (!okR) sacudir($("w-rut"));
   if (!okE) sacudir($("w-eq"));
   else if (!okT) sacudir($("w-tracto"));
   else if (!okK) sacudir($("w-km"));
-  if (!okR || !okE || !okT || !okK) decir("b-p1", kmMal && okR ? AVISO_KM : "Ojo, revisa lo que está marcado en rojo.", "error");
+  else if (!okRaro) $("km-raro").scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!okR || !okE || !okT || !okK || !okRaro) decir("b-p1", kmMal && okR ? AVISO_KM : okK && okR ? AVISO_RARO : "Ojo, revisa lo que está marcado en rojo.", "error");
   else if (!kmAlDia(S.tracto)) { esperandoKm = true; $("siguiente").classList.add("cargando"); consultarTracto(S.tracto); }
   else { prepararViaje(); mostrar("p2"); }
 });
@@ -986,7 +1010,7 @@ function consultarTracto(t) {
   llamarApi({ accion: "tracto", tracto: t })
     .then(r => {
       tractosVistos[t] = r;
-      if (r.ok) TRACTOS[t] = { base: r.base || "", km: Number(r.ultimoKm) || 0, largo: !!r.largo };
+      if (r.ok) TRACTOS[t] = { base: r.base || "", km: Number(r.ultimoKm) || 0, largo: !!r.largo, rango: r.rango || null };
     })
     .catch(() => { delete tractosVistos[t]; })
     .finally(() => {
@@ -994,7 +1018,7 @@ function consultarTracto(t) {
       if (S.conf && S.conf.camion && t === S.equipo) { mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
       else if (trIn.value === t) { revisarTracto(true); mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
       // La planilla rechazó el km al enviar (otro conductor usó el mismo tracto): se vuelve de inmediato a corregirlo
-      if (!$("p3").hidden && kmMal) { mostrar("p1", true); return; }
+      if (!$("p3").hidden && (kmMal || (kmRaro && !raroListo()))) { mostrar("p1", true); return; }
       if (esperandoKm) { esperandoKm = false; $("siguiente").classList.remove("cargando"); if (!$("p1").hidden) $("f1").requestSubmit(); return; }
       if (!$("p1").hidden && !kmMal) guiaP1();
     });
@@ -1050,6 +1074,73 @@ function verKmMal(n, ultimo, texto) {
   $("siguiente").classList.toggle("bloqueado", kmMal);
   $("siguiente").querySelector("span").textContent = kmMal ? "Corrige el kilometraje" : "Siguiente";
 }
+// Km posible pero raro: no calza con el destino del viaje anterior del tracto, o no se alcanza a recorrer en ese tiempo.
+// Se pide escribirlo de nuevo y una foto; el viaje queda "Km por revisar" en el panel. La planilla vuelve a revisarlo al enviar.
+const AVISO_RARO = "Ojo, ese kilometraje no es lo normal. Mira el tablero, escríbelo de nuevo y toma una foto.";
+let kmRaro = "", kmDeRaro = 0;
+const km2In = $("km2");
+const raroListo = () => !kmRaro || (!!S.fotoKm && +km2In.value.replace(/\D/g, "") === S.km);
+function porQueRaro(n) {
+  const t = TRACTOS[S.tracto], g = t && t.rango; if (!g) return "";
+  const dif = n - t.km, max = !g.normal && EQUIPOS_LARGOS.includes(S.equipo) ? Math.max(g.max, KM_MAX_SALTO) : g.max;
+  if (dif > g.alcanza) return `Son <b>${fmtKm(dif)} km</b> y el último registro fue hace ${g.horas < 1 ? "menos de 1 hora" : g.horas + (g.horas === 1 ? " hora" : " horas")}.`;
+  if (dif >= g.min && dif <= max) return "";
+  return `El tracto ${S.tracto} viene de <b>${esc(g.destino)}</b>. ${g.normal ? `Lo normal son unos <b>${fmtKm(g.normal)} km</b> y pusiste` : "Pusiste"} <b>${fmtKm(dif)} km</b>.`;
+}
+function limpiarRaro() {
+  kmDeRaro = 0; km2In.value = ""; S.fotoKm = "";
+  $("m-km2").textContent = $("m-foto-km").textContent = ""; $("foto-km-vista").innerHTML = "";
+  marcar($("w-km2"), ""); $("subir-km").classList.remove("listo", "error"); $("subir-km-txt").textContent = "Tomar foto del tablero";
+}
+function verRaro() {
+  kmRaro = S.km ? porQueRaro(S.km) : "";
+  if (kmRaro && kmDeRaro !== S.km) { limpiarRaro(); kmDeRaro = S.km; }   // otro km: se confirma desde cero
+  $("km-raro").hidden = !kmRaro;
+  $("km-raro-txt").innerHTML = kmRaro;
+  botonRaro();
+}
+function botonRaro() {
+  if (kmMal) return;
+  const falta = !raroListo();
+  $("siguiente").classList.toggle("bloqueado", falta);
+  $("siguiente").querySelector("span").textContent = falta ? "Confirma el kilometraje" : "Siguiente";
+}
+function revisarRaro(final) {
+  if (!kmRaro) return true;
+  const n = +km2In.value.replace(/\D/g, "") || 0;
+  const largo = String(n).length >= String(S.km).length;
+  $("m-km2").textContent = n === S.km ? "" : n && (final || largo) ? `No coincide con ${fmtKm(S.km)}. Mira el tablero y corrige el que esté mal.` : final ? "Escribe el km de nuevo." : "";
+  marcar($("w-km2"), n === S.km ? "ok" : $("m-km2").textContent ? "err" : "");
+  if (final && !S.fotoKm) { $("m-foto-km").textContent = "Falta la foto del tablero."; $("subir-km").classList.add("error"); }
+  botonRaro();
+  return raroListo();
+}
+km2In.addEventListener("input", () => {
+  const d = km2In.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 7);
+  km2In.value = d ? fmtKm(+d) : "";
+  revisarRaro(false); if (raroListo()) guiaP1();
+});
+$("foto-km").addEventListener("change", async () => {
+  const f = $("foto-km").files[0]; $("foto-km").value = "";
+  if (!f) return;
+  $("subir-km-txt").textContent = "Preparando foto…";
+  try {
+    S.fotoKm = await achicarImagen(f);
+    $("subir-km").classList.add("listo"); $("subir-km").classList.remove("error"); $("subir-km-txt").textContent = "Foto lista · cambiar";
+    $("foto-km-vista").innerHTML = `<div class="vista"><img src="${S.fotoKm}" alt="Foto del tablero"><span>La oficina verá esta foto.</span></div>`;
+    $("m-foto-km").textContent = "";
+  } catch (e) {
+    S.fotoKm = ""; $("subir-km").classList.remove("listo"); $("subir-km-txt").textContent = "Tomar foto del tablero"; $("foto-km-vista").innerHTML = "";
+    $("m-foto-km").textContent = "No se pudo leer esa foto. Toma otra.";
+  }
+  botonRaro(); if (raroListo()) guiaP1();
+});
+function avisarRaro() {
+  if ($("p1").hidden || !kmRaro || raroListo()) return;
+  if (navigator.vibrate) navigator.vibrate(200);
+  $("km-raro").scrollIntoView({ behavior: "smooth", block: "center" });
+  decir("b-p1", AVISO_RARO, "error");
+}
 function avisarKmMal() {
   if ($("p1").hidden) return;
   if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
@@ -1086,6 +1177,8 @@ function revisarKm(final) {
   else { S.km = n; $("km-dif").textContent = `+${fmtKm(n - t.km)} km desde el último registro`; }
   $("m-km").textContent = msg;
   marcar($("w-km"), S.km ? "ok" : msg || kmMal ? "err" : "");
+  // El km raro se muestra al terminar de escribir (o si ya estaba a la vista)
+  if (final || !S.km || kmDeRaro !== S.km) { if (final) verRaro(); else { kmRaro = ""; $("km-raro").hidden = true; } }
   return !!S.km;
 }
 kmIn.addEventListener("input", () => {
@@ -1094,9 +1187,9 @@ kmIn.addEventListener("input", () => {
   revisarKm(false);
   // Al dejar de escribir se revisa solo, sin esperar a que presione Siguiente
   clearTimeout(pausaKm);
-  if (d) pausaKm = setTimeout(() => { if (revisarKm(true)) guiaP1(); else if (kmMal) avisarKmMal(); }, 1200);
+  if (d) pausaKm = setTimeout(() => { if (revisarKm(true)) { guiaP1(); avisarRaro(); } else if (kmMal) avisarKmMal(); }, 1200);
 });
-kmIn.addEventListener("change", () => { clearTimeout(pausaKm); if (revisarKm(true)) guiaP1(); else if (kmMal) avisarKmMal(); });
+kmIn.addEventListener("change", () => { clearTimeout(pausaKm); if (revisarKm(true)) { guiaP1(); avisarRaro(); } else if (kmMal) avisarKmMal(); });
 
 // Documento
 const docIn = $("doc");
@@ -1271,7 +1364,7 @@ function mostrarRevision() {
     <div><span>RUT</span><b>${S.rut}</b></div>
     <div><span>Equipo</span><b>${S.equipo} · ${S.conf.cap} M3</b></div>
     <div><span>Tracto</span><b>${S.tracto}${S.tracto === S.equipo ? " (mismo equipo)" : ""}</b></div>
-    <div><span>Km del tablero</span><b>${fmtKm(S.km)} km</b></div>
+    <div><span>Km del tablero</span><b>${fmtKm(S.km)} km${kmRaro ? " · foto adjunta" : ""}</b></div>
     <div><span>Documento</span><b>${docIn.value}</b></div>
     <div><span>Destino</span><b>${esc(S.destino)}</b></div>
     <div><span>Tipo de entrega</span><b>${S.tipo}${S.tipo === "Pre programa" ? " · pantallazo adjunto" : ""}</b></div>
@@ -1288,7 +1381,7 @@ $("enviar").addEventListener("click", async () => {
   try {
     const r = await llamarApi({
       accion: "viaje", rut: S.rut, equipo: S.equipo, tracto: S.tracto, km: S.km, documento: docIn.value, destino: S.destino,
-      tipo: S.tipo, observacion: S.obs,
+      tipo: S.tipo, observacion: S.obs, pideFoto: true, fotoKm: kmRaro && S.fotoKm ? S.fotoKm.split(",")[1] : "",
       pantallazo: S.tipo === "Pre programa" ? S.pantallazo.split(",")[1] : ""
     });
     if (!r.ok) {
@@ -1314,7 +1407,7 @@ $("cerrar").addEventListener("click", () => {
   marcarTipo(""); $("obs").value = "";
   $("subir").classList.remove("listo", "error"); $("subir-txt").textContent = "Subir pantallazo del pre programa";
   $("pantallazo-vista").innerHTML = ""; $("m-pantallazo").textContent = "";
-  clearTimeout(pausaKm);
+  clearTimeout(pausaKm); limpiarRaro(); kmRaro = ""; $("km-raro").hidden = true;
   Object.keys(tractosVistos).forEach(t => delete tractosVistos[t]);   // el próximo viaje consulta el km al día
   rutIn.value = ""; eqIn.value = ""; docIn.value = docAntes = ""; destIn.value = ""; kmIn.value = "";
   prepararEquipo();
