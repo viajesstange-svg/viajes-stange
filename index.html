@@ -204,6 +204,13 @@ button:focus-visible, input:focus-visible, li:focus-visible { outline: 3px solid
 .odo .dig i.sep { width: 5px; background: transparent; color: var(--muted); }
 .km-dif { font-size: 14px; font-weight: 600; color: var(--ok); }
 .km-dif:empty { display: none; }
+.km-mal { padding: 14px; border-radius: 12px; border: 2px solid var(--err); background: var(--err-soft); color: var(--fg); font-size: 15px; animation: subir .25s ease-out both; }
+.km-mal:empty { display: none; }
+.km-mal strong { display: block; color: var(--err); font-size: 17px; margin-bottom: 8px; }
+.km-mal div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.km-mal div b { font-variant-numeric: tabular-nums; }
+.km-mal p { margin: 8px 0 0; }
+.btn.bloqueado { background: #8d96a3; box-shadow: none; }
 
 /* Viajes de hoy */
 .hoy-cab { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -452,6 +459,7 @@ button:focus-visible, input:focus-visible, li:focus-visible { outline: 3px solid
         </div>
         <div id="ultimo-km"></div>
         <div class="km-dif" id="km-dif"></div>
+        <div class="km-mal" id="km-mal" role="alert"></div>
         <div class="msg" id="m-km" aria-live="polite"></div>
       </div>
       <button class="btn" type="submit" id="siguiente"><span>Siguiente</span><svg class="flecha" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12h15M13 6l6 6-6 6"/></svg></button>
@@ -474,7 +482,7 @@ button:focus-visible, input:focus-visible, li:focus-visible { outline: 3px solid
           Documento de transporte <span class="aux" id="doc-cuenta">0/10</span>
         </label>
         <div class="input sin-icono" id="w-doc">
-          <input id="doc" inputmode="numeric" autocomplete="off" placeholder="Ingresa el N° de documento" maxlength="10" aria-describedby="m-doc">
+          <input id="doc" inputmode="numeric" autocomplete="off" placeholder="Ingresa los 10 dígitos" maxlength="20" aria-describedby="m-doc">
           <svg class="estado" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="currentColor"/><path d="M7 12.5l3.2 3.2L17 9" stroke="#fff" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </div>
         <div class="msg" id="m-doc" aria-live="polite"></div>
@@ -833,7 +841,7 @@ function decir(id, texto, clip) {
 }
 const MENSAJES = {
   p0: () => ["¡Hola! ¿Cómo estás? Toca Comenzar para registrar tu viaje.", "bienvenida"],
-  p1: () => ["Ingresa tu RUT, el número de tu equipo y el kilometraje.", "datos"],
+  p1: () => kmMal ? [AVISO_KM, "error"] : ["Ingresa tu RUT, el número de tu equipo y el kilometraje.", "datos"],
   p2: atras => atras ? ["Corrige lo que necesites y presiona Siguiente.", "corregir"] : ["Ingresa el número de documento de transporte.", "documento"],
   p3: () => ["Revisa que todo esté correcto. Si algo está mal, toca Corregir datos.", "revisa"],
   p4: () => ["¡Gracias! Maneja con cuidado y que llegues bien.", "gracias"],
@@ -925,6 +933,7 @@ function prepararEquipo() {
   trIn.value = ""; kmIn.value = ""; S.km = 0;
   S.tracto = propio ? S.equipo : "";
   marcar($("w-tracto"), ""); marcar($("w-km"), "");
+  verKmMal(null);
   $("m-tracto").textContent = ""; $("m-km").textContent = ""; $("km-dif").textContent = ""; $("tracto-ficha").innerHTML = "";
   $("campo-tracto").hidden = !S.conf || propio;
   $("campo-km").hidden = !propio;
@@ -946,7 +955,8 @@ $("f1").addEventListener("submit", e => {
   if (!okE) sacudir($("w-eq"));
   else if (!okT) sacudir($("w-tracto"));
   else if (!okK) sacudir($("w-km"));
-  if (!okR || !okE || !okT || !okK) decir("b-p1", "Ojo, revisa lo que está marcado en rojo.", "error");
+  if (!okR || !okE || !okT || !okK) decir("b-p1", kmMal && okR ? AVISO_KM : "Ojo, revisa lo que está marcado en rojo.", "error");
+  else if (!kmAlDia(S.tracto)) { esperandoKm = true; $("siguiente").classList.add("cargando"); consultarTracto(S.tracto); }
   else { prepararViaje(); mostrar("p2"); }
 });
 
@@ -966,20 +976,27 @@ function prepararViaje() {
 }
 
 // Último km del tracto al día: se pregunta a la planilla al elegirlo (la copia del celular puede estar atrasada)
-const tractosVistos = {};
+const tractosVistos = {}, tractoCuando = {};
+// Antes de pasar a los datos del viaje se confirma el último km con la planilla (si la respuesta tiene más de 2 minutos)
+let esperandoKm = false;
+const kmAlDia = t => tractosVistos[t] !== "consultando" && Date.now() - (tractoCuando[t] || 0) < 120000;
 function consultarTracto(t) {
   if (tractosVistos[t] === "consultando") return;
   tractosVistos[t] = "consultando";
   llamarApi({ accion: "tracto", tracto: t })
     .then(r => {
       tractosVistos[t] = r;
-      if (r.ok) TRACTOS[t] = { base: r.base || "", km: Number(r.ultimoKm) || 0 };
+      if (r.ok) TRACTOS[t] = { base: r.base || "", km: Number(r.ultimoKm) || 0, largo: !!r.largo };
     })
     .catch(() => { delete tractosVistos[t]; })
     .finally(() => {
+      tractoCuando[t] = Date.now();   // sin señal también avanza: la planilla vuelve a revisar el km al enviar
       if (S.conf && S.conf.camion && t === S.equipo) { mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
       else if (trIn.value === t) { revisarTracto(true); mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
-      if (!$("p1").hidden) guiaP1();
+      // La planilla rechazó el km al enviar (otro conductor usó el mismo tracto): se vuelve de inmediato a corregirlo
+      if (!$("p3").hidden && kmMal) { mostrar("p1", true); return; }
+      if (esperandoKm) { esperandoKm = false; $("siguiente").classList.remove("cargando"); if (!$("p1").hidden) $("f1").requestSubmit(); return; }
+      if (!$("p1").hidden && !kmMal) guiaP1();
     });
 }
 
@@ -1016,8 +1033,31 @@ trIn.addEventListener("input", () => {
 });
 
 // Km del tablero: solo números, con puntos de miles; nunca menor que el último registrado del tracto
-// ni más de 1.500 km por sobre él
-const KM_MAX_SALTO = 1500;
+// ni más de 1.500 km por sobre él (5.000 con los tractos y equipos de viajes largos, o si el tracto viene de un viaje con uno de ellos)
+const KM_MAX_SALTO = 1500, KM_MAX_SALTO_LARGO = 5000;
+const EQUIPOS_LARGOS = ["4388", "4387", "4566", "8254"], TRACTOS_LARGOS = ["5359", "5360", "9816", "5316"];
+const topeKm = () => EQUIPOS_LARGOS.includes(S.equipo) || TRACTOS_LARGOS.includes(S.tracto) || (TRACTOS[S.tracto] || {}).largo ? KM_MAX_SALTO_LARGO : KM_MAX_SALTO;
+// Km mal ingresado: aviso grande, y "Siguiente" queda bloqueado hasta corregirlo
+const AVISO_KM = "Alto. El kilometraje está mal ingresado. Revisa el tablero y corrígelo.";
+let kmMal = false, pausaKm = 0;
+function verKmMal(n, ultimo, texto) {
+  kmMal = n !== null;
+  $("km-mal").innerHTML = kmMal ? `<strong>Kilometraje mal ingresado</strong>
+    <div><span>Último registrado</span><b>${fmtKm(ultimo)} km</b></div>
+    <div><span>Ingresaste</span><b>${fmtKm(n)} km</b></div>
+    <p>${texto}</p>` : "";
+  $("ultimo-km").hidden = kmMal;   // el cuadro rojo ya lo muestra
+  $("siguiente").classList.toggle("bloqueado", kmMal);
+  $("siguiente").querySelector("span").textContent = kmMal ? "Corrige el kilometraje" : "Siguiente";
+}
+function avisarKmMal() {
+  if ($("p1").hidden) return;
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  sacudir($("w-km"));
+  $("campo-km").scrollIntoView({ behavior: "smooth", block: "center" });
+  delete $("b-p1").dataset.t;
+  decir("b-p1", AVISO_KM, "error");
+}
 const kmIn = $("km");
 function mostrarUltimoKm() {
   const t = TRACTOS[S.tracto];
@@ -1030,6 +1070,7 @@ function revisarKm(final) {
   const t = TRACTOS[S.tracto];
   S.km = 0;
   $("km-dif").textContent = "";
+  verKmMal(null);
   let msg = "";
   if (!n) msg = final ? "Ingresa el km exacto del tablero." : "";
   else if (!t && S.conf && S.conf.camion) {
@@ -1038,29 +1079,52 @@ function revisarKm(final) {
     if (!visto && final) consultarTracto(S.equipo);
   }
   else if (!t) msg = final ? "Primero ingresa tu N° de tracto." : "";
-  else if (n < t.km) msg = final || String(n).length >= String(t.km).length ? `El km no puede ser menor que el último registrado del tracto ${S.tracto} (${fmtKm(t.km)} km). Revisa el tablero.` : "";
-  else if (n - t.km > KM_MAX_SALTO) msg = `Son ${fmtKm(n - t.km)} km más que el último registro (${fmtKm(t.km)} km). El máximo permitido es ${fmtKm(KM_MAX_SALTO)} km. Revisa el tablero.`;
+  else if (n < t.km) {
+    if (final || String(n).length >= String(t.km).length) verKmMal(n, t.km, `Son ${fmtKm(t.km - n)} km <b>menos</b> que el último registro del tracto ${S.tracto}. El km no puede bajar. Si tu tablero está correcto, avisa a la oficina.`);
+  }
+  else if (n - t.km > topeKm()) verKmMal(n, t.km, `Son ${fmtKm(n - t.km)} km <b>más</b> que el último registro del tracto ${S.tracto}. El máximo es ${fmtKm(topeKm())} km. Si tu tablero está correcto, avisa a la oficina.`);
   else { S.km = n; $("km-dif").textContent = `+${fmtKm(n - t.km)} km desde el último registro`; }
   $("m-km").textContent = msg;
-  marcar($("w-km"), S.km ? "ok" : msg ? "err" : "");
+  marcar($("w-km"), S.km ? "ok" : msg || kmMal ? "err" : "");
   return !!S.km;
 }
 kmIn.addEventListener("input", () => {
   const d = kmIn.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 7);
   kmIn.value = d ? fmtKm(+d) : "";
   revisarKm(false);
+  // Al dejar de escribir se revisa solo, sin esperar a que presione Siguiente
+  clearTimeout(pausaKm);
+  if (d) pausaKm = setTimeout(() => { if (revisarKm(true)) guiaP1(); else if (kmMal) avisarKmMal(); }, 1200);
 });
-kmIn.addEventListener("change", () => { if (revisarKm(true)) guiaP1(); });
+kmIn.addEventListener("change", () => { clearTimeout(pausaKm); if (revisarKm(true)) guiaP1(); else if (kmMal) avisarKmMal(); });
 
 // Documento
 const docIn = $("doc");
+let docAntes = "";
+// Exactamente 10 dígitos: no deja escribir más, y si faltan avisa apenas sale del campo
 docIn.addEventListener("input", () => {
-  docIn.value = docIn.value.replace(/\D/g, "").slice(0, 10);
-  const n = docIn.value.length;
+  let d = docIn.value.replace(/\D/g, ""), msg = "";
+  if (d.length > 10) {
+    msg = docAntes.length === 10 ? "Son solo 10 dígitos: el número de más no se agregó. Revisa que esté bien escrito."
+      : `Ese documento tiene ${d.length} dígitos y deben ser 10. Escríbelo de nuevo.`;
+    d = docAntes.length === 10 ? docAntes : "";
+  }
+  docIn.value = docAntes = d;
+  const n = d.length;
   $("doc-cuenta").textContent = n + "/10";
   $("doc-cuenta").classList.toggle("lleno", n === 10);
-  marcar($("w-doc"), n === 10 ? "ok" : "");
-  if (n === 10) { $("m-doc").textContent = ""; guiaP2("Documento listo. Ahora elige el destino.", "doc-ok"); }
+  $("m-doc").textContent = msg;
+  marcar($("w-doc"), n === 10 ? "ok" : msg ? "err" : "");
+  if (msg) sacudir($("w-doc"));
+  else if (n === 10) guiaP2("Documento listo. Ahora elige el destino.", "doc-ok");
+});
+const faltanDoc = n => n === 1 ? "Falta 1 dígito. Deben ser 10." : `Faltan ${n} dígitos. Deben ser 10.`;
+docIn.addEventListener("blur", () => {
+  const n = docIn.value.length;
+  if (!n || n === 10 || $("p2").hidden) return;
+  $("m-doc").textContent = faltanDoc(10 - n);
+  marcar($("w-doc"), "err"); sacudir($("w-doc"));
+  decir("b-p2", "Ojo, el documento está incompleto. Deben ser 10 dígitos.", "faltan");
 });
 
 // Destino
@@ -1174,7 +1238,7 @@ $("f2").addEventListener("submit", e => {
   const errores = [];
   let primero = null;
   if (docIn.value.length !== 10) {
-    $("m-doc").textContent = docIn.value ? `Faltan ${10 - docIn.value.length} dígitos. Debe tener 10.` : "Ingresa el documento de transporte (10 dígitos).";
+    $("m-doc").textContent = docIn.value ? faltanDoc(10 - docIn.value.length) : "Ingresa el documento de transporte (10 dígitos).";
     marcar($("w-doc"), "err"); sacudir($("w-doc")); primero = primero || $("w-doc"); errores.push("documento");
   }
   if (!S.destino) {
@@ -1250,7 +1314,9 @@ $("cerrar").addEventListener("click", () => {
   marcarTipo(""); $("obs").value = "";
   $("subir").classList.remove("listo", "error"); $("subir-txt").textContent = "Subir pantallazo del pre programa";
   $("pantallazo-vista").innerHTML = ""; $("m-pantallazo").textContent = "";
-  rutIn.value = ""; eqIn.value = ""; docIn.value = ""; destIn.value = ""; kmIn.value = "";
+  clearTimeout(pausaKm);
+  Object.keys(tractosVistos).forEach(t => delete tractosVistos[t]);   // el próximo viaje consulta el km al día
+  rutIn.value = ""; eqIn.value = ""; docIn.value = docAntes = ""; destIn.value = ""; kmIn.value = "";
   prepararEquipo();
   ["w-rut", "w-eq", "w-doc", "w-dest", "w-tracto", "w-km"].forEach(w => marcar($(w), ""));
   ["m-rut", "m-eq", "m-doc", "m-dest", "m-tracto", "m-km", "km-dif"].forEach(m => $(m).textContent = "");
@@ -1375,7 +1441,7 @@ function aplicarConfig(c) {
   }
   if (c && c.tractos) {
     Object.keys(TRACTOS).forEach(k => delete TRACTOS[k]);
-    c.tractos.forEach(t => TRACTOS[String(t.tracto)] = { base: t.base || "", km: Number(t.ultimoKm) || 0 });
+    c.tractos.forEach(t => TRACTOS[String(t.tracto)] = { base: t.base || "", km: Number(t.ultimoKm) || 0, largo: !!t.largo });
   }
   if (c && c.destinos && c.destinos.length) DESTINOS = c.destinos.slice();
 }
