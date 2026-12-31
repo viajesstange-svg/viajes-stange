@@ -1015,8 +1015,8 @@ function consultarTracto(t) {
     .catch(() => { delete tractosVistos[t]; })
     .finally(() => {
       tractoCuando[t] = Date.now();   // sin señal también avanza: la planilla vuelve a revisar el km al enviar
-      if (S.conf && S.conf.camion && t === S.equipo) { mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
-      else if (trIn.value === t) { revisarTracto(true); mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
+      if (S.conf && S.conf.camion && t === S.equipo) { mostrarUltimoKm(); if (kmIn.value) revisarKm(kmFin()); }
+      else if (trIn.value === t) { revisarTracto(true); mostrarUltimoKm(); if (kmIn.value) revisarKm(kmFin()); }
       // La planilla rechazó el km al enviar (otro conductor usó el mismo tracto): se vuelve de inmediato a corregirlo
       if (!$("p3").hidden && (kmMal || (kmRaro && !raroListo()))) { mostrar("p1", true); return; }
       if (esperandoKm) { esperandoKm = false; $("siguiente").classList.remove("cargando"); if (!$("p1").hidden) $("f1").requestSubmit(); return; }
@@ -1047,7 +1047,7 @@ function revisarTracto(final) {
   }
   $("m-tracto").textContent = msg;
   marcar($("w-tracto"), S.tracto ? "ok" : msg ? "err" : "");
-  if (S.tracto !== antes) { mostrarUltimoKm(); if (kmIn.value) revisarKm(true); }
+  if (S.tracto !== antes) { mostrarUltimoKm(); if (kmIn.value) revisarKm(kmFin()); }
   // El km aparece recién cuando el sistema reconoce el tracto
   $("campo-km").hidden = !S.tracto;
   return !!S.tracto;
@@ -1117,7 +1117,7 @@ function revisarRaro(final) {
 }
 km2In.addEventListener("input", () => {
   const d = km2In.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 7);
-  km2In.value = d ? fmtKm(+d) : "";
+  const v = d ? fmtKm(+d) : ""; if (km2In.value !== v) km2In.value = v;
   revisarRaro(false); if (raroListo()) guiaP1();
 });
 $("foto-km").addEventListener("change", async () => {
@@ -1150,6 +1150,14 @@ function avisarKmMal() {
   decir("b-p1", AVISO_KM, "error");
 }
 const kmIn = $("km");
+// Mientras el cursor sigue en el km, el conductor puede estar escribiendo todavía (mira el tablero y vuelve):
+// un número incompleto no se marca en rojo hasta que sale del campo o presiona Siguiente
+const kmFin = () => document.activeElement === kmIn ? "pausa" : true;
+function kmIncompleto(n, ultimo) {
+  if (String(n).length < String(ultimo).length) return true;
+  for (let f = 10; n * f <= ultimo + topeKm(); f *= 10) if (n * f + f - 1 >= ultimo) return true;
+  return false;
+}
 function mostrarUltimoKm() {
   const t = TRACTOS[S.tracto];
   if (!t) { $("ultimo-km").innerHTML = ""; return; }
@@ -1171,7 +1179,8 @@ function revisarKm(final) {
   }
   else if (!t) msg = final ? "Primero ingresa tu N° de tracto." : "";
   else if (n < t.km) {
-    if (final || String(n).length >= String(t.km).length) verKmMal(n, t.km, `Son ${fmtKm(t.km - n)} km <b>menos</b> que el último registro del tracto ${S.tracto}. El km no puede bajar. Si tu tablero está correcto, avisa a la oficina.`);
+    if (final !== true && kmIncompleto(n, t.km)) { if (final) $("km-dif").textContent = `Sigue escribiendo, faltan números. El último km fue ${fmtKm(t.km)}.`; }
+    else verKmMal(n, t.km, `Son ${fmtKm(t.km - n)} km <b>menos</b> que el último registro del tracto ${S.tracto}. El km no puede bajar. Si tu tablero está correcto, avisa a la oficina.`);
   }
   else if (n - t.km > topeKm()) verKmMal(n, t.km, `Son ${fmtKm(n - t.km)} km <b>más</b> que el último registro del tracto ${S.tracto}. El máximo es ${fmtKm(topeKm())} km. Si tu tablero está correcto, avisa a la oficina.`);
   else { S.km = n; $("km-dif").textContent = `+${fmtKm(n - t.km)} km desde el último registro`; }
@@ -1183,11 +1192,11 @@ function revisarKm(final) {
 }
 kmIn.addEventListener("input", () => {
   const d = kmIn.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 7);
-  kmIn.value = d ? fmtKm(+d) : "";
+  const v = d ? fmtKm(+d) : ""; if (kmIn.value !== v) kmIn.value = v;
   revisarKm(false);
   // Al dejar de escribir se revisa solo, sin esperar a que presione Siguiente
   clearTimeout(pausaKm);
-  if (d) pausaKm = setTimeout(() => { if (revisarKm(true)) { guiaP1(); avisarRaro(); } else if (kmMal) avisarKmMal(); }, 1200);
+  if (d) pausaKm = setTimeout(() => { if (revisarKm("pausa")) { guiaP1(); avisarRaro(); } else if (kmMal) avisarKmMal(); }, 1200);
 });
 kmIn.addEventListener("change", () => { clearTimeout(pausaKm); if (revisarKm(true)) { guiaP1(); avisarRaro(); } else if (kmMal) avisarKmMal(); });
 
